@@ -1,0 +1,6 @@
+.godot/
+.tools/
+.superpowers/
+build/
+*.ipa
+*.xcarchive
