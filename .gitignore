@@ -4,3 +4,5 @@
 build/
 *.ipa
 *.xcarchive
+__pycache__/
+*.pyc
