@@ -15,6 +15,7 @@ run/max_fps=120
 
 EventBus="*res://scripts/autoload/event_bus.gd"
 GameState="*res://scripts/autoload/game_state.gd"
+SaveManager="*res://scripts/systems/save_manager.gd"
 
 [display]
 
