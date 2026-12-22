@@ -81,36 +81,39 @@ jobs:
           mkdir -p /tmp/godot-macos
           curl -fsSL "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-${GODOT_FLAVOR}/Godot_v${GODOT_VERSION}-${GODOT_FLAVOR}_macos.universal.zip" -o /tmp/godot_mac.zip
           unzip -o /tmp/godot_mac.zip -d /tmp/godot-macos
+          rm -f /tmp/godot_mac.zip
 
           TPL_DIR="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.${GODOT_FLAVOR}"
           mkdir -p "$TPL_DIR"
           curl -fsSL "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-${GODOT_FLAVOR}/Godot_v${GODOT_VERSION}-${GODOT_FLAVOR}_export_templates.tpz" -o /tmp/templates.zip
           unzip -o /tmp/templates.zip -d /tmp/tpl_unpack
           mv /tmp/tpl_unpack/templates/* "$TPL_DIR/"
+          rm -rf /tmp/templates.zip /tmp/tpl_unpack
 
       - name: Export Godot iOS Xcode Project
         run: |
           GODOT="/tmp/godot-macos/Godot.app/Contents/MacOS/Godot"
           mkdir -p build/ios
-          "$GODOT" --headless --path . --import || true
+          "$GODOT" --headless --path . --import
           "$GODOT" --headless --path . --export-release "iOS" build/ios/AshfallDeadzone.xcodeproj
 
-      - name: Patch Info.plist for 120fps ProMotion & DualSense
+      - name: Patch App Info.plist for 120fps ProMotion & DualSense
         run: |
-          PLIST=$(find build/ios -name "*Info.plist" | head -n 1)
+          PLIST=$(find build/ios -maxdepth 2 -name "*Info.plist" ! -path "*.xcframework/*" | head -n 1)
           echo "Patching $PLIST"
           python3 scripts/ci/patch_ios_plist.py "$PLIST"
 
       - name: Compile Unsigned iOS App with xcodebuild
         run: |
           XCODEPROJ=$(find build/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1)
-          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{getline; gsub(/^[ \t]+/, ""); print; exit}')
+          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{f=1; next} f && NF{gsub(/^[ \t]+/, ""); print; exit}')
           echo "Building project=$XCODEPROJ scheme=$SCHEME"
           xcodebuild \
             -project "$XCODEPROJ" \
             -scheme "$SCHEME" \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -derivedDataPath build/derived \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \

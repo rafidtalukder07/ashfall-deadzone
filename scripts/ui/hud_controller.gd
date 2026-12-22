@@ -1,12 +1,12 @@
 class_name HUDController
 extends CanvasLayer
-## Tactical 120fps FPS HUD: HP/Armor, Weapon/Rarity/PaP/Ammo, Essence/Materials, Zone Banner,
-## Contract Tracker, Build Mode Control Bar, Field Crafting Radial, Tip Cards, and Touch Overlay.
+## Tactical 120fps FPS HUD with full PlayStation DualSense & complete Touch Fallback controls.
 
 const WeaponCatalog = preload("res://scripts/data/weapon_catalog.gd")
 const CraftCatalog = preload("res://scripts/data/craft_catalog.gd")
 
 signal touch_action_pressed(action_name: String)
+signal touch_move_changed(vec: Vector2)
 signal craft_recipe_selected(recipe_id: String)
 
 var _hp_label: Label
@@ -49,7 +49,6 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# Crosshair
 	_crosshair = Label.new()
 	_crosshair.text = "+"
 	_crosshair.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -57,9 +56,8 @@ func _build_ui() -> void:
 	_crosshair.set_anchors_preset(Control.PRESET_CENTER)
 	root.add_child(_crosshair)
 
-	# Top-left Zone & Contract panel
 	var top_left := VBoxContainer.new()
-	top_left.position = Vector2(24, 20)
+	top_left.position = Vector2(56, 24)
 	root.add_child(top_left)
 	_zone_label = Label.new()
 	_zone_label.text = "ZONE I — Outskirts Suburbs"
@@ -68,10 +66,9 @@ func _build_ui() -> void:
 	_contract_label.text = "No Active Contract — Find a green Radio Terminal"
 	top_left.add_child(_contract_label)
 
-	# Top-right Essence & Materials
 	var top_right := VBoxContainer.new()
 	top_right.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	top_right.position = Vector2(-380, 20)
+	top_right.position = Vector2(-390, 24)
 	root.add_child(top_right)
 	_essence_label = Label.new()
 	_essence_label.text = "ESSENCE: 500"
@@ -80,41 +77,36 @@ func _build_ui() -> void:
 	_materials_label.text = "T:0  S:0  M:0  E:0  A:0"
 	top_right.add_child(_materials_label)
 
-	# Bottom-left Health & Armor
 	_hp_label = Label.new()
 	_hp_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_hp_label.position = Vector2(24, -70)
+	_hp_label.position = Vector2(56, -74)
 	_hp_label.text = "HP: 150 | ARMOR: 100"
 	root.add_child(_hp_label)
 
-	# Bottom-right Weapon & Ammo
 	_weapon_label = Label.new()
 	_weapon_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_weapon_label.position = Vector2(-360, -70)
+	_weapon_label.position = Vector2(-380, -74)
 	_weapon_label.text = "M4A1 Tactical [Common]  30 / 240"
 	root.add_child(_weapon_label)
 
-	# Bottom-center Interaction Prompt
 	_prompt_label = Label.new()
 	_prompt_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_prompt_label.position = Vector2(-240, -140)
-	_prompt_label.custom_minimum_size = Vector2(480, 32)
+	_prompt_label.position = Vector2(-260, -140)
+	_prompt_label.custom_minimum_size = Vector2(520, 32)
 	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(_prompt_label)
 
-	# Build Mode Control Bar
 	_build_bar = PanelContainer.new()
 	_build_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_build_bar.position = Vector2(-340, -195)
-	_build_bar.custom_minimum_size = Vector2(680, 44)
+	_build_bar.position = Vector2(-360, -195)
+	_build_bar.custom_minimum_size = Vector2(720, 44)
 	_build_bar.visible = false
 	_build_label = Label.new()
 	_build_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_build_label.text = "BUILD MODE | R2: Place | R1: Cycle Piece | □: Upgrade Wood->Stone->Steel | D-Pad Up: Exit"
+	_build_label.text = "BUILD MODE | R2: Place | R1: Cycle | L1: Place Trap | Hold □: Upgrade | D-Pad Up: Exit"
 	_build_bar.add_child(_build_label)
 	root.add_child(_build_bar)
 
-	# Field Crafting Radial/List Panel
 	_craft_panel = PanelContainer.new()
 	_craft_panel.set_anchors_preset(Control.PRESET_CENTER)
 	_craft_panel.position = Vector2(-200, -140)
@@ -122,7 +114,7 @@ func _build_ui() -> void:
 	_craft_panel.visible = false
 	var craft_box := VBoxContainer.new()
 	var craft_hdr := Label.new()
-	craft_hdr.text = "FIELD CRAFTING (D-Pad / ✕ to Craft)"
+	craft_hdr.text = "FIELD CRAFTING (✕ to Craft, D-Pad Right to Close)"
 	craft_box.add_child(craft_hdr)
 	for rec_id in CraftCatalog.FIELD_RECIPES.keys():
 		var rec: Dictionary = CraftCatalog.FIELD_RECIPES[rec_id]
@@ -133,7 +125,6 @@ func _build_ui() -> void:
 	_craft_panel.add_child(craft_box)
 	root.add_child(_craft_panel)
 
-	# Contextual Tip Card (top-center)
 	_tip_panel = PanelContainer.new()
 	_tip_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_tip_panel.position = Vector2(-280, 76)
@@ -148,18 +139,39 @@ func _build_ui() -> void:
 	_tip_panel.add_child(tbox)
 	root.add_child(_tip_panel)
 
-	# Touch Controls Fallback Overlay (auto-hidden when PlayStation controller active)
+	# Full Playable Touch Fallback Overlay (auto-hidden when PlayStation controller active)
 	_touch_layer = Control.new()
 	_touch_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_touch_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_touch_layer.visible = Input.get_connected_joypads().is_empty()
-	_add_touch_btn(_touch_layer, "FIRE", "fire", Vector2(-130, -210))
-	_add_touch_btn(_touch_layer, "ADS", "ads", Vector2(-230, -210))
-	_add_touch_btn(_touch_layer, "RELOAD", "reload", Vector2(-130, -300))
-	_add_touch_btn(_touch_layer, "BUILD", "build_mode", Vector2(-230, -300))
-	_add_touch_btn(_touch_layer, "CRAFT", "craft_wheel", Vector2(-330, -300))
-	_add_touch_btn(_touch_layer, "HARVEST", "melee", Vector2(-330, -210))
+	# Left-side directional touch pad
+	_add_touch_move_btn(_touch_layer, "▲", Vector2(0, -1), Vector2(110, -250))
+	_add_touch_move_btn(_touch_layer, "▼", Vector2(0, 1), Vector2(110, -140))
+	_add_touch_move_btn(_touch_layer, "◀", Vector2(-1, 0), Vector2(40, -195))
+	_add_touch_move_btn(_touch_layer, "▶", Vector2(1, 0), Vector2(180, -195))
+	# Right-side combat, interaction, building & menu buttons
+	_add_touch_btn(_touch_layer, "FIRE", "fire", Vector2(-120, -200))
+	_add_touch_btn(_touch_layer, "ADS", "ads", Vector2(-220, -200))
+	_add_touch_btn(_touch_layer, "INTERACT", "interact", Vector2(-320, -200))
+	_add_touch_btn(_touch_layer, "RELOAD", "reload", Vector2(-120, -270))
+	_add_touch_btn(_touch_layer, "PLATE", "plate_up", Vector2(-220, -270))
+	_add_touch_btn(_touch_layer, "SWAP", "swap_weapon", Vector2(-320, -270))
+	_add_touch_btn(_touch_layer, "BUILD", "build_mode", Vector2(-120, -340))
+	_add_touch_btn(_touch_layer, "CRAFT", "craft_wheel", Vector2(-220, -340))
+	_add_touch_btn(_touch_layer, "HARVEST", "melee", Vector2(-320, -340))
+	_add_touch_btn(_touch_layer, "PAUSE", "pause", Vector2(-120, -410))
 	root.add_child(_touch_layer)
+
+
+func _add_touch_move_btn(parent: Control, label: String, dir: Vector2, offset: Vector2) -> void:
+	var btn := Button.new()
+	btn.text = label
+	btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	btn.position = offset
+	btn.custom_minimum_size = Vector2(60, 52)
+	btn.button_down.connect(func(): touch_move_changed.emit(dir))
+	btn.button_up.connect(func(): touch_move_changed.emit(Vector2.ZERO))
+	parent.add_child(btn)
 
 
 func _add_touch_btn(parent: Control, label: String, action_name: String, offset: Vector2) -> void:
@@ -167,7 +179,7 @@ func _add_touch_btn(parent: Control, label: String, action_name: String, offset:
 	btn.text = label
 	btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	btn.position = offset
-	btn.custom_minimum_size = Vector2(86, 56)
+	btn.custom_minimum_size = Vector2(88, 52)
 	btn.pressed.connect(func(): touch_action_pressed.emit(action_name))
 	parent.add_child(btn)
 
@@ -261,7 +273,7 @@ func _on_build_mode_changed(active: bool, piece_type: String, material_tier: int
 	toggle_build_bar(active)
 	if _build_label and active:
 		var tname: String = CraftCatalog.FORT_TIERS[clampi(material_tier, 0, 2)]["name"]
-		_build_label.text = "BUILD MODE [%s | %s]  R2: Place | R1: Cycle | □: Upgrade | D-Pad Up: Exit" % [piece_type, tname]
+		_build_label.text = "BUILD MODE [%s | %s]  R2: Place | R1: Cycle | L1: Trap | Hold □: Upgrade | D-Pad Up: Exit" % [piece_type, tname]
 
 
 func _on_exfil_changed(state: String, time_left: float) -> void:

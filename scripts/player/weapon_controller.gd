@@ -1,6 +1,7 @@
 class_name WeaponController
 extends Node3D
-## Manages 2-slot FPS weapon loadout, procedural 3D weapon viewmodel, ADS, recoil, PaP I-III, rarities, ammo mods, and harvest melee.
+## Manages 2-slot FPS weapon loadout, procedural 3D viewmodel, ADS FOV & alignment, camera-local spread,
+## PaP I-III, rarities, ammo mods (including Dead Wire/Arc-Rail chain & Shatter AoE), and harvest melee.
 
 const WeaponCatalog = preload("res://scripts/data/weapon_catalog.gd")
 
@@ -8,6 +9,8 @@ var slots: Array[Dictionary] = []
 var active_slot: int = 0
 var reload_speed_mult: float = 1.0
 var crit_bonus_mult: float = 1.0
+var fps_controller_ref = null
+var zombie_pool_ref = null
 
 var _fire_cooldown: float = 0.0
 var _recoil_offset: Vector3 = Vector3.ZERO
@@ -34,6 +37,11 @@ func _ready() -> void:
 
 	if slots.is_empty():
 		equip_loadout("m4_carbine", "pistol_9mm")
+
+
+func reset_multipliers() -> void:
+	reload_speed_mult = 1.0
+	crit_bonus_mult = 1.0
 
 
 func _make_weapon_instance(weapon_id: String, rarity: int = 0, pap_tier: int = 0) -> Dictionary:
@@ -69,6 +77,13 @@ func get_current_weapon() -> Dictionary:
 	return slots[active_slot]
 
 
+func is_current_weapon_auto() -> bool:
+	var w := get_current_weapon()
+	if w.is_empty():
+		return true
+	return bool(WeaponCatalog.WEAPONS[w["weapon_id"]].get("auto", true))
+
+
 func swap_weapon() -> void:
 	if slots.size() < 2:
 		return
@@ -99,21 +114,31 @@ func fire_shot(camera: Camera3D = null) -> Dictionary:
 		var space := get_world_3d().direct_space_state
 		var pellets: int = int(cfg["pellets"])
 		var max_range: float = float(cfg["range"])
+		var is_ads_now: bool = fps_controller_ref != null and bool(fps_controller_ref.is_ads)
+		var spread: float = float(cfg["spread"]) * (0.35 if is_ads_now else 1.0)
+		var basis: Basis = camera.global_transform.basis
 		for _i in range(pellets):
 			var origin: Vector3 = camera.global_position
-			var dir: Vector3 = -camera.global_transform.basis.z
-			var spread: float = float(cfg["spread"]) * 0.5
-			dir = (dir + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), 0.0)).normalized()
+			var dir: Vector3 = (-basis.z + basis.x * randf_range(-spread, spread) + basis.y * randf_range(-spread, spread)).normalized()
 			var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * max_range)
 			var res: Dictionary = space.intersect_ray(query)
 			if not res.is_empty():
 				var collider = res["collider"]
 				var hit_pos: Vector3 = res["position"]
 				if collider and collider.has_method("apply_hit"):
-					var is_crit: bool = (hit_pos.y - collider.global_position.y) > 1.35
+					var head_y: float = float(collider.get("head_height")) if collider.get("head_height") != null else 1.35
+					var is_crit: bool = (hit_pos.y - collider.global_position.y) >= head_y
 					var shot_dmg: float = dmg * (float(cfg["crit_mult"]) * crit_bonus_mult if is_crit else 1.0)
 					var hit_res: Dictionary = collider.apply_hit(shot_dmg, is_crit, str(w["ammo_mod"]))
 					hits.append(hit_res)
+					if hit_res.get("exploded", false) and zombie_pool_ref != null:
+						zombie_pool_ref.apply_explosion(hit_res.get("death_pos", hit_pos), float(hit_res.get("blast_radius", 5.5)), float(hit_res.get("blast_damage", 65.0)), fps_controller_ref)
+					if (str(w["ammo_mod"]) == "dead_wire" or bool(cfg.get("wonder", false))) and zombie_pool_ref != null:
+						var chain_left: int = int(cfg.get("chain_targets", 2))
+						for z in zombie_pool_ref.get_active_zombies():
+							if z != collider and z.global_position.distance_to(hit_pos) <= 7.0 and chain_left > 0:
+								z.apply_hit(shot_dmg * 0.5, false, "dead_wire")
+								chain_left -= 1
 					if EventBus:
 						EventBus.hitmarker_triggered.emit("crit" if is_crit else ("armor" if hit_res.get("hit_armor", false) else "body"))
 				elif collider and collider.has_method("apply_damage"):
@@ -135,6 +160,8 @@ func reload() -> bool:
 	var loaded: int = mini(needed, int(w["reserve"]))
 	w["mag"] = int(w["mag"]) + loaded
 	w["reserve"] = int(w["reserve"]) - loaded
+	var cfg: Dictionary = WeaponCatalog.WEAPONS[w["weapon_id"]]
+	_fire_cooldown = maxf(0.25, float(cfg["reload_time"]) / maxf(reload_speed_mult, 0.5)) * 0.35
 	_emit_weapon_state()
 	return true
 
@@ -229,6 +256,15 @@ func _process(delta: float) -> void:
 		if _muzzle_timer <= 0.0 and _muzzle_light:
 			_muzzle_light.light_energy = 0.0
 	_recoil_offset = _recoil_offset.lerp(Vector3.ZERO, clampf(14.0 * delta, 0.0, 1.0))
+
+	var ads_now: bool = fps_controller_ref != null and bool(fps_controller_ref.is_ads)
 	if _viewmodel_root:
-		var base_pos := Vector3(0.0, -0.15, -0.34) if (get_parent() and get_parent().get("is_ads")) else Vector3(0.24, -0.22, -0.45)
+		var base_pos := Vector3(0.0, -0.15, -0.34) if ads_now else Vector3(0.24, -0.22, -0.45)
 		_viewmodel_root.position = _viewmodel_root.position.lerp(base_pos + _recoil_offset, clampf(18.0 * delta, 0.0, 1.0))
+
+	if fps_controller_ref != null and not slots.is_empty():
+		var cam: Camera3D = fps_controller_ref.get_camera()
+		if cam:
+			var w: Dictionary = get_current_weapon()
+			var target_fov: float = float(WeaponCatalog.WEAPONS[w["weapon_id"]]["ads_fov"]) if ads_now else 78.0
+			cam.fov = lerpf(cam.fov, target_fov, clampf(16.0 * delta, 0.0, 1.0))

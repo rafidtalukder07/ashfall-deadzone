@@ -49,7 +49,7 @@ func test_flow_field_funnels_around_partial_wall_and_breaches_closed_ring(ctx: D
 			var id := "wall_%d_%d" % [dx, dz]
 			ff.set_cell_wall(Vector2i(dx, dz), hp, id)
 	ff.rebuild_around(Vector3.ZERO, 8)
-	var sample: Dictionary = ff.sample_direction(Vector3(9.0, 0.0, 0.0))
+	var sample: Dictionary = ff.sample_direction(Vector3(6.0, 0.0, 0.0))
 	_expect(ctx, sample.get("dir", Vector3.ZERO).length() > 0.1, "Flow field must return non-zero direction even when walled off")
 	_expect(ctx, str(sample.get("breach_piece_id", "")) == "wall_1_0", "Expected breach target wall_1_0, got %s" % str(sample.get("breach_piece_id", "")))
 	# Boundary safety at world edge

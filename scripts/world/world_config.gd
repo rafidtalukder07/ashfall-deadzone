@@ -67,9 +67,13 @@ static func get_poi_at(pos: Vector3) -> String:
 
 static func get_escort_route(chunk_coord: Vector2i) -> PackedVector3Array:
 	var origin: Vector3 = chunk_to_world_origin(chunk_coord) + Vector3(50.0, 0.0, 50.0)
-	return PackedVector3Array([
+	var raw: Array[Vector3] = [
 		origin,
 		origin + Vector3(45.0, 0.0, 0.0),
 		origin + Vector3(45.0, 0.0, 45.0),
 		origin + Vector3(90.0, 0.0, 45.0),
-	])
+	]
+	var clamped := PackedVector3Array()
+	for p in raw:
+		clamped.append(Vector3(clampf(p.x, -795.0, 795.0), 0.0, clampf(p.z, -795.0, 795.0)))
+	return clamped

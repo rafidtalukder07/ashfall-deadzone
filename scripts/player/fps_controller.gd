@@ -15,11 +15,14 @@ var max_hp: float = 150.0
 var armor: float = 100.0
 var max_armor: float = 150.0
 var armor_plates_reserve: int = 3
+var lethals_count: int = 2
+var tacticals_count: int = 2
 var stamina: float = 100.0
 var is_crouching: bool = false
 var is_sliding: bool = false
 var is_ads: bool = false
 var is_dead: bool = false
+var controls_locked: bool = false
 var stealth_cloak_timer: float = 0.0
 var frenzied_guard_timer: float = 0.0
 var has_self_revive: bool = false
@@ -63,6 +66,43 @@ func _ready() -> void:
 	_flashlight.spot_angle = 28.0
 	_flashlight.visible = false
 	_camera.add_child(_flashlight)
+
+	if EventBus:
+		EventBus.input_mode_changed.connect(_on_input_mode_changed)
+
+
+func _on_input_mode_changed(_is_controller: bool) -> void:
+	clear_transient_inputs()
+
+
+func clear_transient_inputs() -> void:
+	_touch_move = Vector2.ZERO
+	_touch_look = Vector2.ZERO
+	is_ads = false
+
+
+func reset_for_deploy(spawn_pos: Vector3) -> void:
+	max_hp = 150.0
+	hp = 150.0
+	max_armor = 150.0
+	armor = 100.0
+	armor_plates_reserve = 3
+	lethals_count = 2
+	tacticals_count = 2
+	stamina = 100.0
+	is_crouching = false
+	is_sliding = false
+	is_ads = false
+	is_dead = false
+	controls_locked = false
+	stealth_cloak_timer = 0.0
+	frenzied_guard_timer = 0.0
+	has_self_revive = false
+	speed_mult = 1.0
+	explosive_immune = false
+	clear_transient_inputs()
+	velocity = Vector3.ZERO
+	position = spawn_pos
 
 
 func get_camera() -> Camera3D:
@@ -149,7 +189,7 @@ func insert_armor_plate() -> bool:
 
 
 func _physics_process(delta: float) -> void:
-	if is_dead or not GameState or not GameState.is_in_match:
+	if is_dead or controls_locked or not GameState or not GameState.is_in_match:
 		return
 
 	if stealth_cloak_timer > 0.0:
@@ -161,7 +201,6 @@ func _physics_process(delta: float) -> void:
 	elif hp < max_hp:
 		hp = minf(max_hp, hp + 18.0 * delta)
 
-	# Controller + touch look
 	var settings: Dictionary = SaveManager.profile.get("settings", {}) if SaveManager else {}
 	var deadzone: float = float(settings.get("deadzone", 0.12))
 	var sens: float = float(settings.get("ads_sensitivity", 0.65)) if is_ads else float(settings.get("look_sensitivity", 1.0))
@@ -178,7 +217,6 @@ func _physics_process(delta: float) -> void:
 	if _camera_pivot:
 		_camera_pivot.rotation.x = _pitch
 
-	# Movement
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	elif Input.is_action_just_pressed("jump"):
@@ -189,7 +227,7 @@ func _physics_process(delta: float) -> void:
 		Input.get_action_strength("move_right") - Input.get_action_strength("move_left"),
 		Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")
 	)
-	if _touch_move.length() > 0.05:
+	if raw_move.length() < deadzone and _touch_move.length() > 0.05:
 		raw_move = _touch_move
 	var move_input: Vector2 = apply_stick_curve(raw_move, deadzone, 1.3)
 	var move_dir: Vector3 = (transform.basis * Vector3(move_input.x, 0.0, move_input.y)).normalized()
@@ -224,3 +262,6 @@ func _physics_process(delta: float) -> void:
 	velocity.x = lerpf(velocity.x, move_dir.x * target_speed, clampf(12.0 * delta, 0.0, 1.0))
 	velocity.z = lerpf(velocity.z, move_dir.z * target_speed, clampf(12.0 * delta, 0.0, 1.0))
 	move_and_slide()
+	# Clamp player within world perimeter so they can never fall into the void
+	global_position.x = clampf(global_position.x, -795.0, 795.0)
+	global_position.z = clampf(global_position.z, -795.0, 795.0)

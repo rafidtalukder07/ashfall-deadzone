@@ -1,6 +1,6 @@
 extends Node
-## Offline-first .pck Asset Pack Manager: downloads optional packs from GitHub Releases into user://packs/,
-## verifies SHA-256, and mounts installed packs offline at boot via ProjectSettings.load_resource_pack().
+## Offline-first .pck Asset Pack Manager with path-traversal protection, temp-file download staging,
+## mandatory SHA-256 verification, and offline mounting.
 
 const PACKS_DIR: String = "user://packs"
 const DEFAULT_MANIFEST_URL: String = "https://github.com/rafidtalukder07/ashfall-deadzone/releases/latest/download/manifest.json"
@@ -17,17 +17,33 @@ func _ready() -> void:
 	mount_installed_packs()
 
 
+func is_valid_pack_id(pack_id: String) -> bool:
+	if pack_id.is_empty() or pack_id.length() > 64:
+		return false
+	if pack_id.contains("..") or pack_id.contains("/") or pack_id.contains("\\"):
+		return false
+	for i in range(pack_id.length()):
+		var c: int = pack_id.unicode_at(i)
+		var ok: bool = (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 95 or c == 45
+		if not ok:
+			return false
+	return true
+
+
 func parse_manifest(json_text: String) -> Array[Dictionary]:
-	var parsed = JSON.parse_string(json_text)
-	if typeof(parsed) != TYPE_DICTIONARY:
+	var j := JSON.new()
+	if j.parse(json_text) != OK or typeof(j.data) != TYPE_DICTIONARY:
 		return []
-	var raw_packs = parsed.get("packs", [])
+	var raw_packs = j.data.get("packs", [])
 	if not (raw_packs is Array):
 		return []
 	var out: Array[Dictionary] = []
 	for item in raw_packs:
-		if typeof(item) == TYPE_DICTIONARY and item.has("id") and item.has("url"):
-			out.append(item)
+		if typeof(item) == TYPE_DICTIONARY:
+			var pid = item.get("id", "")
+			var purl = item.get("url", "")
+			if typeof(pid) == TYPE_STRING and typeof(purl) == TYPE_STRING and is_valid_pack_id(pid) and purl.begins_with("https://"):
+				out.append(item)
 	return out
 
 
@@ -65,7 +81,10 @@ func mount_installed_packs() -> int:
 func fetch_manifest_async(url: String = DEFAULT_MANIFEST_URL) -> void:
 	if _http == null:
 		_http = HTTPRequest.new()
+		_http.timeout = 15.0
 		add_child(_http)
+	if _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
 	if _http.request_completed.is_connected(_on_manifest_completed):
 		_http.request_completed.disconnect(_on_manifest_completed)
 	_http.request_completed.connect(_on_manifest_completed, CONNECT_ONE_SHOT)
@@ -86,24 +105,28 @@ func download_pack_async(pack_meta: Dictionary) -> void:
 	var pack_id: String = str(pack_meta.get("id", ""))
 	var url: String = str(pack_meta.get("url", ""))
 	var sha: String = str(pack_meta.get("sha256", ""))
-	if pack_id == "" or url == "":
+	if not is_valid_pack_id(pack_id) or not url.begins_with("https://") or sha.is_empty():
 		pack_downloaded.emit(pack_id, false)
 		return
-	var dest := "%s/%s.pck" % [PACKS_DIR, pack_id]
+	var tmp_dest := "%s/%s.pck.part" % [PACKS_DIR, pack_id]
+	var final_dest := "%s/%s.pck" % [PACKS_DIR, pack_id]
 	var dl := HTTPRequest.new()
-	dl.download_file = dest
+	dl.download_file = tmp_dest
+	dl.timeout = 120.0
 	add_child(dl)
 	dl.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray):
 		var ok: bool = (result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300)
-		if ok and sha != "" and not verify_sha256(dest, sha):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(dest))
+		if ok and verify_sha256(tmp_dest, sha):
+			DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp_dest), ProjectSettings.globalize_path(final_dest))
+			ok = ProjectSettings.load_resource_pack(final_dest, true)
+		else:
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_dest))
 			ok = false
-		if ok:
-			ProjectSettings.load_resource_pack(dest, true)
 		pack_downloaded.emit(pack_id, ok)
 		dl.queue_free()
 	, CONNECT_ONE_SHOT)
 	var err := dl.request(url)
 	if err != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_dest))
 		dl.queue_free()
 		pack_downloaded.emit(pack_id, false)
