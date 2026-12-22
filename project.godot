@@ -9,6 +9,7 @@ config/name="Ashfall: Deadzone"
 config/description="120fps Open-World First-Person Zombie Extraction Shooter for iPhone 17 Pro"
 config/version="0.1.0"
 config/features=PackedStringArray("4.7", "Mobile")
+config/icon="res://assets/icon_1024.png"
 run/main_scene="res://scenes/main.tscn"
 run/max_fps=120
 
