@@ -1,0 +1,146 @@
+name: Build Unsigned iOS IPA (100% Free)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.7.2"
+  GODOT_FLAVOR: "stable"
+
+jobs:
+  test:
+    name: Headless GDScript & CI Script Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Godot Linux binary
+        id: cache-godot-linux
+        uses: actions/cache@v4
+        with:
+          path: .ci-tools/godot-linux
+          key: godot-linux-${{ env.GODOT_VERSION }}-${{ env.GODOT_FLAVOR }}
+
+      - name: Download Godot Linux
+        if: steps.cache-godot-linux.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .ci-tools/godot-linux
+          curl -fsSL "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-${GODOT_FLAVOR}/Godot_v${GODOT_VERSION}-${GODOT_FLAVOR}_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -o /tmp/godot.zip -d .ci-tools/godot-linux
+          chmod +x .ci-tools/godot-linux/Godot_*
+
+      - name: Run GDScript Test Suite
+        run: |
+          GODOT_BIN=$(ls .ci-tools/godot-linux/Godot_* | head -n 1)
+          "$GODOT_BIN" --headless --path . --script res://tests/run_tests.gd
+
+      - name: Verify Info.plist Patcher
+        run: |
+          python3 -c '
+          import plistlib, tempfile
+          from pathlib import Path
+          from scripts.ci.patch_ios_plist import patch_plist
+          with tempfile.TemporaryDirectory() as td:
+              p = Path(td) / "Info.plist"
+              with p.open("wb") as f: plistlib.dump({"CFBundleName": "Test"}, f)
+              patch_plist(p)
+              d = plistlib.load(p.open("rb"))
+              assert d["CADisableMinimumFrameDurationOnPhone"] is True
+              assert d["GCSupportsControllerUserInteraction"] is True
+              assert d["UIFileSharingEnabled"] is True
+          print("patch_ios_plist verified")
+          '
+
+  build-ios:
+    name: Build Unsigned iOS IPA (macos-latest)
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Godot macOS + Export Templates
+        id: cache-godot-macos
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/godot-macos
+            ~/Library/Application Support/Godot/export_templates
+          key: godot-macos-ios-${{ env.GODOT_VERSION }}-${{ env.GODOT_FLAVOR }}
+
+      - name: Install Godot macOS & Export Templates
+        if: steps.cache-godot-macos.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/godot-macos
+          curl -fsSL "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-${GODOT_FLAVOR}/Godot_v${GODOT_VERSION}-${GODOT_FLAVOR}_macos.universal.zip" -o /tmp/godot_mac.zip
+          unzip -o /tmp/godot_mac.zip -d /tmp/godot-macos
+
+          TPL_DIR="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.${GODOT_FLAVOR}"
+          mkdir -p "$TPL_DIR"
+          curl -fsSL "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-${GODOT_FLAVOR}/Godot_v${GODOT_VERSION}-${GODOT_FLAVOR}_export_templates.tpz" -o /tmp/templates.zip
+          unzip -o /tmp/templates.zip -d /tmp/tpl_unpack
+          mv /tmp/tpl_unpack/templates/* "$TPL_DIR/"
+
+      - name: Export Godot iOS Xcode Project
+        run: |
+          GODOT="/tmp/godot-macos/Godot.app/Contents/MacOS/Godot"
+          mkdir -p build/ios
+          "$GODOT" --headless --path . --import || true
+          "$GODOT" --headless --path . --export-release "iOS" build/ios/AshfallDeadzone.xcodeproj
+
+      - name: Patch Info.plist for 120fps ProMotion & DualSense
+        run: |
+          PLIST=$(find build/ios -name "*Info.plist" | head -n 1)
+          echo "Patching $PLIST"
+          python3 scripts/ci/patch_ios_plist.py "$PLIST"
+
+      - name: Compile Unsigned iOS App with xcodebuild
+        run: |
+          XCODEPROJ=$(find build/ios -maxdepth 2 -name "*.xcodeproj" | head -n 1)
+          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{getline; gsub(/^[ \t]+/, ""); print; exit}')
+          echo "Building project=$XCODEPROJ scheme=$SCHEME"
+          xcodebuild \
+            -project "$XCODEPROJ" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            build
+
+      - name: Package Unsigned IPA
+        run: |
+          APP_PATH=$(find build/derived/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          echo "Packaging $APP_PATH"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          (cd build/ipa && zip -r -y ../AshfallDeadzone-unsigned.ipa Payload)
+          ls -lh build/AshfallDeadzone-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AshfallDeadzone-unsigned-ipa
+          path: |
+            build/AshfallDeadzone-unsigned.ipa
+            manifest.json
+          retention-days: 14
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/AshfallDeadzone-unsigned.ipa
+            manifest.json
+          generate_release_notes: true
