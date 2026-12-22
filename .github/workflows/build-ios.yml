@@ -59,9 +59,9 @@ jobs:
           '
 
   build-ios:
-    name: Build Unsigned iOS IPA (macos-latest)
+    name: Build Unsigned iOS IPA (macos-26-intel)
     needs: test
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
